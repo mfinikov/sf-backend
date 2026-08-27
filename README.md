@@ -107,11 +107,32 @@ also read):
 (case-insensitive). Everything else is optional.
 
 ```
-first_name, last_name, email, phone, company, job_title,
+first_name, last_name, email, phone, photo, company, job_title,
 address, city, state, postal_code, country, notes
 ```
 
 Responses add `id`, `full_name`, `created_at`, and `updated_at` (UTC).
+
+#### `photo`
+
+A profile photo is stored inline on the contact row as a base64 data URL, which
+suits the in-memory default database — no file storage, no second request to
+render an avatar:
+
+```
+data:image/png;base64,iVBORw0KGgoAAAANSUhEUg...
+```
+
+The payload is validated before it is stored:
+
+* the media type must be one of `image/jpeg`, `image/png`, `image/gif`,
+  `image/webp` — SVG is rejected because it is a script-carrying document, not
+  an image;
+* the base64 must decode, and must decode to at most **1024 KB**;
+* an empty or blank string is stored as `null`.
+
+Anything else is a `422`. Since `PUT` is a full replace, send `photo` back with
+the rest of the body to keep it, or use `PATCH` to leave it untouched.
 
 ### List query parameters
 
