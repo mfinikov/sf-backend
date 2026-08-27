@@ -1,14 +1,20 @@
+from collections.abc import Iterable
+
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import Contact
-from app.schemas import ContactCreate, ContactReplace, ContactUpdate
+from app.models import Address, Contact
+from app.schemas import AddressCreate, ContactCreate, ContactReplace, ContactUpdate
 
 SORTABLE_FIELDS = ("id", "first_name", "last_name", "email", "company", "created_at", "updated_at")
 
 
 def _normalize_email(email: str) -> str:
     return email.strip().lower()
+
+
+def _address_rows(payloads: Iterable[AddressCreate]) -> list[Address]:
+    return [Address(**payload.model_dump()) for payload in payloads]
 
 
 def get_contact(db: Session, contact_id: int) -> Contact | None:
@@ -62,7 +68,10 @@ def list_contacts(
 def create_contact(db: Session, payload: ContactCreate) -> Contact:
     data = payload.model_dump()
     data["email"] = _normalize_email(data["email"])
+    data.pop("addresses")
+
     contact = Contact(**data)
+    contact.addresses = _address_rows(payload.addresses)
     db.add(contact)
     db.commit()
     db.refresh(contact)
@@ -70,16 +79,33 @@ def create_contact(db: Session, payload: ContactCreate) -> Contact:
 
 
 def replace_contact(db: Session, contact: Contact, payload: ContactReplace) -> Contact:
-    for field, value in payload.model_dump().items():
+    data = payload.model_dump()
+    data.pop("addresses")
+
+    for field, value in data.items():
         setattr(contact, field, _normalize_email(value) if field == "email" else value)
+
+    # Assigning the collection is the replacement: delete-orphan removes the rows
+    # that are no longer in it, so stale addresses cannot outlive the contact.
+    contact.addresses = _address_rows(payload.addresses)
+
     db.commit()
     db.refresh(contact)
     return contact
 
 
 def update_contact(db: Session, contact: Contact, payload: ContactUpdate) -> Contact:
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    addresses = data.pop("addresses", None)
+
+    for field, value in data.items():
         setattr(contact, field, _normalize_email(value) if field == "email" else value)
+
+    # `addresses` is all-or-nothing: omitted leaves them alone, a list replaces
+    # them wholesale. There is no partial edit of a single address here.
+    if addresses is not None:
+        contact.addresses = _address_rows(payload.addresses or [])
+
     db.commit()
     db.refresh(contact)
     return contact

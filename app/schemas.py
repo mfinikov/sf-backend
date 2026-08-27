@@ -12,11 +12,17 @@ from pydantic import (
     Field,
     computed_field,
     field_validator,
+    model_validator,
 )
+
+from app.models import AddressType
 
 # A profile photo is stored inline as a base64 data URL rather than a file, so
 # the payload has to be validated before it reaches the database.
 MAX_PHOTO_BYTES = 1024 * 1024
+
+# A generous ceiling that still stops a single request from writing unbounded rows.
+MAX_ADDRESSES = 20
 
 # Raster formats only. SVG is deliberately excluded: it is a script-carrying
 # document, not an image, and it has no place in an <img> we render back.
@@ -63,6 +69,61 @@ def _validate_photo(value: str | None) -> str | None:
 
 
 PhotoDataUrl = Annotated[str | None, AfterValidator(_validate_photo)]
+
+
+class AddressBase(BaseModel):
+    """One postal address. Every part is optional, but it cannot be entirely blank."""
+
+    type: AddressType = Field(
+        default=AddressType.HOME,
+        description=f"What the address is for. One of: {', '.join(member.value for member in AddressType)}.",
+        examples=[AddressType.WORK],
+    )
+    street: str | None = Field(
+        default=None,
+        max_length=300,
+        description="Street address, including unit or suite.",
+        examples=["1 Market St, Suite 400"],
+    )
+    city: str | None = Field(default=None, max_length=120, description="City or locality.", examples=["San Francisco"])
+    state: str | None = Field(
+        default=None,
+        max_length=120,
+        description="State, province, or region.",
+        examples=["CA"],
+    )
+    postal_code: str | None = Field(
+        default=None,
+        max_length=20,
+        description="Postal or ZIP code.",
+        examples=["94105"],
+    )
+    country: str | None = Field(default=None, max_length=120, description="Country name.", examples=["USA"])
+
+    @field_validator("street", "city", "state", "postal_code", "country")
+    @classmethod
+    def _blank_to_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip() or None
+
+    @model_validator(mode="after")
+    def _reject_empty_address(self) -> "AddressBase":
+        if not any((self.street, self.city, self.state, self.postal_code, self.country)):
+            raise ValueError("An address needs at least one of: street, city, state, postal_code, country")
+        return self
+
+
+class AddressCreate(AddressBase):
+    """One address inside a contact write. Ids are assigned by the server."""
+
+
+class AddressRead(AddressBase):
+    """A stored address."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int = Field(description="Server-assigned identifier.", examples=[1])
 
 
 class ContactBase(BaseModel):
@@ -115,26 +176,14 @@ class ContactBase(BaseModel):
         description="Role held at the company.",
         examples=["Mathematician"],
     )
-    address: str | None = Field(
-        default=None,
-        max_length=300,
-        description="Street address, including unit or suite.",
-        examples=["1 Market St, Suite 400"],
+    addresses: list[AddressCreate] = Field(
+        default_factory=list,
+        max_length=MAX_ADDRESSES,
+        description=(
+            "Every address the contact has, in order. Each carries its own type, "
+            f"so a contact can hold several of the same kind. At most {MAX_ADDRESSES}."
+        ),
     )
-    city: str | None = Field(default=None, max_length=120, description="City or locality.", examples=["San Francisco"])
-    state: str | None = Field(
-        default=None,
-        max_length=120,
-        description="State, province, or region.",
-        examples=["CA"],
-    )
-    postal_code: str | None = Field(
-        default=None,
-        max_length=20,
-        description="Postal or ZIP code.",
-        examples=["94105"],
-    )
-    country: str | None = Field(default=None, max_length=120, description="Country name.", examples=["USA"])
     notes: str | None = Field(
         default=None,
         description="Free-form notes about the contact. No length limit.",
@@ -150,11 +199,17 @@ _FULL_EXAMPLE = {
     "photo": _EXAMPLE_PHOTO,
     "company": "Analytical Engines",
     "job_title": "Mathematician",
-    "address": "1 Market St, Suite 400",
-    "city": "San Francisco",
-    "state": "CA",
-    "postal_code": "94105",
-    "country": "USA",
+    "addresses": [
+        {
+            "type": "Work",
+            "street": "1 Market St, Suite 400",
+            "city": "San Francisco",
+            "state": "CA",
+            "postal_code": "94105",
+            "country": "USA",
+        },
+        {"type": "Home", "city": "London", "country": "UK"},
+    ],
     "notes": "Met at the SF hackathon.",
 }
 _MINIMAL_EXAMPLE = {"first_name": "Grace", "last_name": "Hopper", "email": "grace@example.com"}
@@ -204,11 +259,14 @@ class ContactUpdate(BaseModel):
     )
     company: str | None = Field(default=None, max_length=200, description="New company.")
     job_title: str | None = Field(default=None, max_length=200, description="New job title.")
-    address: str | None = Field(default=None, max_length=300, description="New street address.")
-    city: str | None = Field(default=None, max_length=120, description="New city.")
-    state: str | None = Field(default=None, max_length=120, description="New state or region.")
-    postal_code: str | None = Field(default=None, max_length=20, description="New postal code.")
-    country: str | None = Field(default=None, max_length=120, description="New country.")
+    addresses: list[AddressCreate] | None = Field(
+        default=None,
+        max_length=MAX_ADDRESSES,
+        description=(
+            "Replaces the whole collection. Omit it to leave the existing addresses "
+            "alone; send `[]` to remove them all."
+        ),
+    )
     notes: str | None = Field(default=None, description="New notes; replaces the existing text.")
 
 
@@ -231,6 +289,10 @@ class ContactRead(ContactBase):
     )
 
     id: int = Field(description="Server-assigned identifier.", examples=[1])
+    addresses: list[AddressRead] = Field(
+        default_factory=list,
+        description="Stored addresses, in insertion order, each with its own id.",
+    )
     created_at: datetime = Field(
         description="UTC timestamp of when the contact was created.",
         examples=["2026-08-19T16:22:58.189507Z"],
