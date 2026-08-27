@@ -20,6 +20,10 @@ class Contact(Base):
     email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True, index=True)
     phone: Mapped[str | None] = mapped_column(String(40))
 
+    # Base64 image data URL. The default database is in-memory, so keeping the
+    # bytes on the row avoids introducing file storage for a single small image.
+    photo: Mapped[str | None] = mapped_column(Text)
+
     company: Mapped[str | None] = mapped_column(String(200))
     job_title: Mapped[str | None] = mapped_column(String(200))
 
