@@ -79,9 +79,17 @@ class Address(Base):
     )
 
     # Stored as the label itself rather than an integer, so the rows stay
-    # readable and a plain SELECT needs no lookup table.
+    # readable and a plain SELECT needs no lookup table. `create_constraint`
+    # is not the default in SQLAlchemy 2.0, and without it the column would be
+    # a plain VARCHAR that happily accepts anything Pydantic never saw.
     type: Mapped[AddressType] = mapped_column(
-        SAEnum(AddressType, native_enum=False, values_callable=lambda enum: [member.value for member in enum]),
+        SAEnum(
+            AddressType,
+            native_enum=False,
+            create_constraint=True,
+            name="address_type",
+            values_callable=lambda enum: [member.value for member in enum],
+        ),
         nullable=False,
         default=AddressType.HOME,
     )

@@ -128,8 +128,10 @@ each one carries its own `type`:
 ]
 ```
 
-* `type` is one of `Home`, `Work`, `Other`, and defaults to `Home`. A contact
-  may hold several of the same type — two offices is a normal situation.
+* `type` is one of `Home`, `Work`, `Other`, and defaults to `Home`. That
+  allow-list is a `CHECK` constraint on the column, so it holds even for a write
+  that never went through the API. A contact may hold several of the same type —
+  two offices is a normal situation.
 * Every part is optional, but an address with *all* parts blank is a `422`:
   it carries no information. Blank parts normalise to `null`.
 * At most 20 per contact.

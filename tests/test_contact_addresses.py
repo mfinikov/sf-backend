@@ -1,6 +1,8 @@
 from contextlib import contextmanager
 
+import pytest
 from sqlalchemy import event, inspect, text
+from sqlalchemy.exc import IntegrityError
 
 from app.database import engine
 
@@ -47,6 +49,36 @@ def test_addresses_live_in_their_own_table_with_a_foreign_key(client):
     assert len(foreign_keys) == 1
     assert foreign_keys[0]["referred_table"] == "contacts"
     assert foreign_keys[0]["constrained_columns"] == ["contact_id"]
+
+    # The type allow-list is a schema constraint, not only a Pydantic rule.
+    checks = " ".join(check["sqltext"] for check in inspector.get_check_constraints("addresses"))
+    for member in ("Home", "Work", "Other"):
+        assert member in checks
+
+
+def test_the_database_rejects_an_unknown_address_type(client, payload):
+    """Bypassing the API entirely still cannot store a type outside the enum."""
+    contact_id = client.post(BASE, json=payload).json()["id"]
+
+    with pytest.raises(IntegrityError):
+        with engine.begin() as connection:
+            connection.execute(
+                text("INSERT INTO addresses (contact_id, type, city) VALUES (:id, 'Holiday', 'Nice')"),
+                {"id": contact_id},
+            )
+
+
+def test_the_foreign_key_cascades_without_the_orm(client, payload):
+    """Deleting the row directly still takes the addresses, not just ORM deletes."""
+    contact_id = client.post(BASE, json={**payload, "addresses": [WORK, HOME]}).json()["id"]
+
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM contacts WHERE id = :id"), {"id": contact_id})
+        orphans = connection.execute(
+            text("SELECT COUNT(*) FROM addresses WHERE contact_id = :id"), {"id": contact_id}
+        ).scalar_one()
+
+    assert orphans == 0
 
 
 def test_contact_defaults_to_no_addresses(client, payload):
