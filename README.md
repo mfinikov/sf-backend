@@ -107,11 +107,42 @@ also read):
 (case-insensitive). Everything else is optional.
 
 ```
-first_name, last_name, email, phone, photo, company, job_title,
-address, city, state, postal_code, country, notes
+first_name, last_name, email, phone, photo, company, job_title, notes
 ```
 
+Plus `addresses`, a collection — see below.
+
 Responses add `id`, `full_name`, `created_at`, and `updated_at` (UTC).
+
+#### `addresses`
+
+A contact has **many** addresses. They live in their own `addresses` table with
+a `contact_id` foreign key, so nothing is capped at a fixed number of slots and
+each one carries its own `type`:
+
+```jsonc
+"addresses": [
+  {"id": 1, "type": "Work", "street": "1 Market St, Suite 400",
+   "city": "San Francisco", "state": "CA", "postal_code": "94105", "country": "USA"},
+  {"id": 2, "type": "Home", "city": "London", "country": "UK"}
+]
+```
+
+* `type` is one of `Home`, `Work`, `Other`, and defaults to `Home`. That
+  allow-list is a `CHECK` constraint on the column, so it holds even for a write
+  that never went through the API. A contact may hold several of the same type —
+  two offices is a normal situation.
+* Every part is optional, but an address with *all* parts blank is a `422`:
+  it carries no information. Blank parts normalise to `null`.
+* At most 20 per contact.
+* Addresses are written as part of the contact, not through endpoints of their
+  own. `POST` and `PUT` set the whole collection; `PATCH` leaves it untouched
+  unless you send `addresses`, in which case that list replaces it — send `[]`
+  to remove them all.
+* Removing an address from the collection deletes the row, and deleting a
+  contact deletes its addresses with it.
+* They are loaded with a single extra query per request (`selectin`), so
+  listing contacts does not become one query per row.
 
 #### `photo`
 
